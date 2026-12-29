@@ -10,9 +10,9 @@ from dataclasses import dataclass, field
 from typing import Any, cast
 
 from wekan_cli.client import WekanClient
-from wekan_cli.errors import NotFoundError, RefusedError, VerifyError
+from wekan_cli.errors import NotFoundError, RefusedError, VerifyError, WekanError
 from wekan_cli.models import Board, Card, Checklist, Item, WList
-from wekan_cli.resolve import find_checklist, find_items, find_label, find_list
+from wekan_cli.resolve import ItemMatch, find_checklist, find_items, find_label, find_list, find_swimlane
 
 #: Title of the checklist ``add-item`` creates on a card without one.
 DEFAULT_CHECKLIST = "Steps"
@@ -27,7 +27,7 @@ class Change:
     """One change (or a no-op), as reported to the user.
 
     Attributes:
-        card: The card number.
+        card: The card number, or 0 for a change that isn't on a card (a new list).
         subject: What changed, e.g. ``"Steps: (2) Call the API"`` or ``"list"``.
         before: The old value (``None`` for something new).
         after: The new value.
@@ -64,6 +64,12 @@ def _item_state(finished: bool) -> str:
 
 def _find_item(board: Board, item_id: str) -> Item | None:
     return next((i for cl in board.checklists for i in cl.items if i.id == item_id), None)
+
+
+def _is_after(board: Board, item: Item, previous_id: str) -> bool:
+    """True when the item comes right after the other one on its checklist."""
+    ids = next(([i.id for i in cl.items] for cl in board.checklists if cl.id == item.checklist_id), list[str]())
+    return previous_id in ids and ids.index(item.id) == ids.index(previous_id) + 1
 
 
 def _item_is(item_id: str, finished: bool) -> Callable[[Board], bool]:
@@ -110,6 +116,21 @@ def next_number(checklist: Checklist | None) -> int:
     return max(numbers, default=0) + 1
 
 
+def _place_after(match: ItemMatch) -> float:
+    """The ``sort`` that puts a new item right after this one: halfway to the next item, or one more than the last."""
+    here = match.item.sort
+    items = match.checklist.items
+    index = items.index(match.item)
+    following = items[index + 1] if index + 1 < len(items) else None
+    if here is not None and following is None:
+        return here + 1
+    if here is not None and following is not None and following.sort is not None:
+        middle = (here + following.sort) / 2
+        if here < middle < following.sort:
+            return middle
+    raise RefusedError(f"no room after {match.item.title!r}: Wekan has no usable positions there; nothing added")
+
+
 def add_item(
     client: WekanClient,
     board: Board,
@@ -118,6 +139,7 @@ def add_item(
     done: bool = False,
     checklist_name: str | None = None,
     numbered: bool = False,
+    after: str | None = None,
 ) -> Change:
     """Add an item to a card's checklist, creating the checklist when the card has none (or none by that name).
 
@@ -129,15 +151,29 @@ def add_item(
         done: Add it ticked.
         checklist_name: Which checklist; default: the card's only one, or a new "Steps".
         numbered: Put the next free ``(N)`` in front.
+        after: Put it right after the item this matches (see ``resolve.find_items``), on that item's checklist.
+            Default: at the end.
 
     Returns:
         The change, verified.
 
     Raises:
-        RefusedError: The card has several checklists and none was named.
-        VerifyError: The item isn't in a fresh export.
+        NotFoundError: ``after`` matches nothing, or the named checklist to look on doesn't exist.
+        AmbiguousError: ``after`` matches several items.
+        RefusedError: The card has several checklists and none was named, or there's no room after that item.
+        VerifyError: The item isn't in a fresh export, or not in the asked place.
     """
-    checklist, checklist_title = _pick_checklist(board, card, checklist_name)
+    body: dict[str, Any] = {}
+    previous: ItemMatch | None = None
+    if after is None:
+        checklist, checklist_title = _pick_checklist(board, card, checklist_name)
+    else:
+        only = find_checklist(board, card, checklist_name) if checklist_name is not None else None
+        if checklist_name is not None and only is None:
+            raise NotFoundError(f"no checklist {checklist_name!r} on #{card.number}")
+        (previous,) = find_items(board, card, [after], only=only)
+        checklist, checklist_title = previous.checklist, previous.checklist.title
+        body["sort"] = _place_after(previous)
     title = f"({next_number(checklist)}) {text}" if numbered else text
     change = Change(card.number, f"{checklist_title}: {title}", None, _item_state(done))
     change.warnings.extend(_markdown_warnings(title))
@@ -150,7 +186,7 @@ def add_item(
     else:
         checklist_id = checklist.id
     items_path = f"{_card_path(board, card)}/checklists/{checklist_id}/items"
-    created = client.post(items_path, {"title": title})
+    created = client.post(items_path, {"title": title} | body)
     item_id = _new_id(created)
     if not item_id:
         raise VerifyError(f"#{card.number}: Wekan didn't return the new item's ID")
@@ -159,7 +195,9 @@ def add_item(
 
     def check(fresh: Board) -> bool:
         item = _find_item(fresh, item_id)
-        return item is not None and item.title == title and item.finished == done
+        if item is None or item.title != title or item.finished != done:
+            return False
+        return previous is None or _is_after(fresh, item, previous.item.id)
 
     _verify([change], [check], _reread(client, board))
     return change
@@ -480,6 +518,111 @@ def new_card(
 
     _verify([change], [check], _reread(client, board))
     return change
+
+
+# --- archive ------------------------------------------------------------------------------------------------------
+
+
+def archive(client: WekanClient, board: Board, card: Card, restore: bool = False, over_wip: bool = False) -> Change:
+    """Archive a card, or bring an archived one back to its list.
+
+    Args:
+        client: The API client.
+        board: The board as just read.
+        card: The card.
+        restore: Bring it back instead.
+        over_wip: Restore into a full hard-limited list anyway.
+
+    Returns:
+        The change (``changed`` False when the card is already archived, or already on the board).
+
+    Raises:
+        RefusedError: The list to restore to is gone or archived, or its hard WIP limit is reached.
+        VerifyError: A fresh export doesn't show the change.
+    """
+    home = board.list_by_id(card.list_id)
+    home_title = home.title if home else "?"
+    before, after = ("archived", home_title) if restore else (home_title, "archived")
+    change = Change(card.number, "card", before, after, changed=card.archived == restore)
+    if not change.changed:
+        change.verified = True
+        return change
+    if restore:
+        if home is None or home.archived:
+            raise RefusedError(f"#{card.number}: its list isn't on the board any more; restore it in the browser")
+        change.warnings.extend(_wip_check(board, home, over_wip, "restored"))
+    action = "unarchive" if restore else "archive"
+    client.post(f"/api/boards/{board.id}/lists/{card.list_id}/cards/{card.id}/{action}", {})
+
+    def check(fresh: Board) -> bool:
+        updated = next((c for c in fresh.cards if c.id == card.id), None)
+        return updated is not None and updated.archived != restore
+
+    _verify([change], [check], _reread(client, board))
+    return change
+
+
+# --- new-list -----------------------------------------------------------------------------------------------------
+
+
+def new_lists(client: WekanClient, board: Board, titles: list[str], swimlane: str | None = None) -> list[Change]:
+    """Create lists, in the order given. All titles are checked first, so a refusal creates nothing.
+
+    Args:
+        client: The API client.
+        board: The board as just read.
+        titles: The list titles.
+        swimlane: Swimlane title; default: the board's only one.
+
+    Returns:
+        One change per list. The last one warns when Wekan has no position for the new lists (the API can't set it).
+
+    Raises:
+        NotFoundError: No such swimlane.
+        AmbiguousError: The board has several swimlanes and none was named.
+        RefusedError: A title is empty, given twice, or already on the board in that swimlane.
+        VerifyError: A list isn't in a fresh export.
+    """
+    lane = find_swimlane(board, swimlane)
+    # A list without a swimlane ID is shared by every swimlane.
+    taken = {
+        lst.title.casefold(): lst.title
+        for lst in board.lists
+        if not lst.archived and (lane is None or lst.swimlane_id in ("", lane.id))
+    }
+    names = [t.strip() for t in titles]
+    for name in names:
+        if not name:
+            raise RefusedError("a list title is empty; nothing created")
+        if name.casefold() in taken:
+            raise RefusedError(f"list {taken[name.casefold()]!r} exists already or was given twice; nothing created")
+        taken[name.casefold()] = name
+    changes: list[Change] = []
+    ids: list[str] = []
+    for name in names:
+        body = {"title": name} | ({"swimlaneId": lane.id} if lane else {})
+        try:
+            list_id = _new_id(client.post(f"/api/boards/{board.id}/lists", body))
+            if not list_id:
+                raise VerifyError("Wekan didn't return the new list's ID")
+        except WekanError as exc:
+            done = ", ".join(c.subject for c in changes) or "none"
+            raise type(exc)(f"{name!r}: {exc} (created before this: {done})") from None
+        ids.append(list_id)
+        changes.append(Change(0, f"list {name}", None, lane.title if lane else board.title))
+
+    def exists(list_id: str, name: str) -> Callable[[Board], bool]:
+        def check(fresh: Board) -> bool:
+            found = fresh.list_by_id(list_id)
+            return found is not None and found.title == name
+
+        return check
+
+    fresh = _reread(client, board)
+    _verify(changes, [exists(i, n) for i, n in zip(ids, names, strict=True)], fresh)
+    if any(not lst.positioned for lst in fresh.lists if lst.id in ids):
+        changes[-1].warnings.append("the API can't set the order of lists; check it in the browser and drag if needed")
+    return changes
 
 
 # --- label --------------------------------------------------------------------------------------------------------

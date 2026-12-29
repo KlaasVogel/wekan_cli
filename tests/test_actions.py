@@ -9,7 +9,7 @@ from fakewekan import USER_ID, FakeWekan
 from wekan_cli import actions
 from wekan_cli.client import WekanClient
 from wekan_cli.config import Credentials
-from wekan_cli.errors import AmbiguousError, NotFoundError, RefusedError, VerifyError
+from wekan_cli.errors import AmbiguousError, NetworkError, NotFoundError, RefusedError, VerifyError
 from wekan_cli.models import Board, Card
 from wekan_cli.resolve import find_card
 
@@ -74,6 +74,51 @@ def test_add_item_verify_failure(client: WekanClient, fake_wekan: FakeWekan) -> 
     fake_wekan.drop_writes = True
     with pytest.raises(VerifyError, match="#2 Checks: Lint"):
         actions.add_item(client, board, c, "Lint", checklist_name="Checks")
+
+
+def test_add_item_after_another(client: WekanClient, fake_wekan: FakeWekan) -> None:
+    actions.add_item(client, *card(client, 2), "Between", after="parse")
+    actions.add_item(client, *card(client, 2), "Closer", after="parse", numbered=True)
+    change = actions.add_item(client, *card(client, 2), "Last", after="3")
+    assert change.verified and change.subject == "Steps: Last"
+    assert item_titles(read(client), 2)[:6] == [
+        "(1) Parse the arguments",
+        "(4) Closer",
+        "Between",
+        "(2) Call the API",
+        "(3) Print the result",
+        "Last",
+    ]
+
+
+def test_add_item_after_on_a_named_checklist(client: WekanClient, fake_wekan: FakeWekan) -> None:
+    with pytest.raises(AmbiguousError):
+        actions.add_item(client, *card(client, 2), "Lint", after="1")
+    with pytest.raises(NotFoundError, match="no checklist 'Nope'"):
+        actions.add_item(client, *card(client, 2), "Lint", checklist_name="Nope", after="1")
+    assert writes(fake_wekan) == 0
+    change = actions.add_item(client, *card(client, 2), "Lint", checklist_name="checks", after="1")
+    assert change.subject == "Checks: Lint" and change.verified
+
+
+@pytest.mark.parametrize("sort", [0, None])
+def test_add_item_after_without_room_is_refused(client: WekanClient, fake_wekan: FakeWekan, sort: int | None) -> None:
+    items = fake_wekan.boards[BOARD_ID]["checklistItems"]
+    items[0]["sort"] = items[1]["sort"] = sort
+    with pytest.raises(RefusedError, match="no room"):
+        actions.add_item(client, *card(client, 2), "Between", after="parse")
+    assert writes(fake_wekan) == 0
+
+
+def test_add_item_in_the_wrong_place_fails_the_check(client: WekanClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    real_post = client.post
+
+    def without_sort(path: str, body: dict[str, object]) -> object:
+        return real_post(path, {k: v for k, v in body.items() if k != "sort"})
+
+    monkeypatch.setattr(client, "post", without_sort)
+    with pytest.raises(VerifyError):
+        actions.add_item(client, *card(client, 2), "Between", after="parse")
 
 
 def test_next_number_without_checklist() -> None:
@@ -365,6 +410,107 @@ def test_empty_titles_are_refused(client: WekanClient, fake_wekan: FakeWekan) ->
     with pytest.raises(RefusedError, match="empty"):
         actions.rename_item(client, *card(client, 2), "2", "")
     assert writes(fake_wekan) == 0
+
+
+# --- archive ------------------------------------------------------------------------------------------------------
+
+
+def test_archive_and_restore(client: WekanClient) -> None:
+    change = actions.archive(client, *card(client, 3))
+    assert (change.before, change.after, change.verified) == ("Backlog", "archived", True)
+    board = read(client)
+    back = actions.archive(client, board, find_card(board, 3, include_archived=True), restore=True)
+    assert (back.before, back.after, back.verified) == ("archived", "Backlog", True)
+    assert not card(client, 3)[1].archived
+
+
+def test_archive_no_ops_send_nothing(client: WekanClient, fake_wekan: FakeWekan) -> None:
+    board = read(client)
+    assert not actions.archive(client, board, find_card(board, 4, include_archived=True)).changed
+    assert not actions.archive(client, board, find_card(board, 3), restore=True).changed
+    assert writes(fake_wekan) == 0
+
+
+def test_restore_keeps_to_a_hard_wip_limit(client: WekanClient, fake_wekan: FakeWekan) -> None:
+    raw = fake_wekan.boards[BOARD_ID]
+    raw["cards"][3]["listId"] = "listDoing00000001"
+    raw["lists"][2]["wipLimit"]["value"] = 1  # Doing holds #2
+    board = read(client)
+    old = find_card(board, 4, include_archived=True)
+    with pytest.raises(RefusedError, match="hard limit"):
+        actions.archive(client, board, old, restore=True)
+    assert writes(fake_wekan) == 0
+    change = actions.archive(client, board, old, restore=True, over_wip=True)
+    assert change.verified and "restored with --over-wip" in change.warnings[0]
+
+
+def test_restore_to_an_archived_list_is_refused(client: WekanClient, fake_wekan: FakeWekan) -> None:
+    fake_wekan.boards[BOARD_ID]["lists"][0]["archived"] = True
+    board = read(client)
+    with pytest.raises(RefusedError, match="isn't on the board"):
+        actions.archive(client, board, find_card(board, 4, include_archived=True), restore=True)
+
+
+def test_archive_verify_failure(client: WekanClient, fake_wekan: FakeWekan) -> None:
+    board, c = card(client, 3)
+    fake_wekan.drop_writes = True
+    with pytest.raises(VerifyError, match="#3 card"):
+        actions.archive(client, board, c)
+
+
+# --- new-list -----------------------------------------------------------------------------------------------------
+
+
+def test_new_lists_in_order(client: WekanClient, fake_wekan: FakeWekan) -> None:
+    changes = actions.new_lists(client, read(client), ["Review", " Later "])
+    assert [(c.subject, c.after, c.verified) for c in changes] == [
+        ("list Review", "Default", True),
+        ("list Later", "Default", True),
+    ]
+    assert not changes[0].warnings and "can't set the order" in changes[1].warnings[0]
+    new = fake_wekan.boards[BOARD_ID]["lists"][-2:]
+    assert [(lst["title"], lst["swimlaneId"]) for lst in new] == [
+        ("Review", "swimDefault000001"),
+        ("Later", "swimDefault000001"),
+    ]
+
+
+@pytest.mark.parametrize("titles", [["Review", "doing"], ["Review", "review"], ["Review", " "]])
+def test_new_lists_refusal_creates_nothing(client: WekanClient, fake_wekan: FakeWekan, titles: list[str]) -> None:
+    with pytest.raises(RefusedError, match="nothing created"):
+        actions.new_lists(client, read(client), titles)
+    assert writes(fake_wekan) == 0
+
+
+def test_new_list_may_reuse_a_deleted_or_archived_title(client: WekanClient, fake_wekan: FakeWekan) -> None:
+    lists = fake_wekan.boards[BOARD_ID]["lists"]
+    lists[1]["deletedAt"] = "2099-01-01T00:00:00.000Z"
+    lists[3]["archived"] = True
+    assert all(c.verified for c in actions.new_lists(client, read(client), ["To Do", "Waiting"]))
+
+
+def test_new_list_with_several_swimlanes(client: WekanClient, fake_wekan: FakeWekan) -> None:
+    lanes = fake_wekan.boards[BOARD_ID]["swimlanes"]
+    lanes.append({"_id": "swimTwo0000000001", "title": "Second", "archived": False, "sort": 1})
+    with pytest.raises(AmbiguousError, match="--swimlane"):
+        actions.new_lists(client, read(client), ["Doing"])
+    with pytest.raises(NotFoundError):
+        actions.new_lists(client, read(client), ["Doing"], swimlane="Third")
+    (change,) = actions.new_lists(client, read(client), ["Doing"], swimlane="second")
+    assert change.verified and change.after == "Second"
+
+
+def test_new_lists_failure_names_what_was_created(client: WekanClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    real_post = client.post
+
+    def flaky(path: str, body: dict[str, object]) -> object:
+        if body["title"] == "Later":
+            raise NetworkError("server error 500")
+        return real_post(path, body)
+
+    monkeypatch.setattr(client, "post", flaky)
+    with pytest.raises(NetworkError, match="created before this: list Review"):
+        actions.new_lists(client, read(client), ["Review", "Later"])
 
 
 # --- delete-item --------------------------------------------------------------------------------------------------

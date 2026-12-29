@@ -34,7 +34,7 @@
 | 4 | ambiguous | `AmbiguousError` |
 | 5 | auth (login failed, no access) | `AuthError` |
 | 6 | network or server error | `NetworkError` |
-| 7 | refused (hard WIP limit, `--from` mismatch, duplicate card, missing `--yes`) | `RefusedError` |
+| 7 | refused (hard WIP limit, `--from` mismatch, duplicate card or list, empty title, missing `--yes`) | `RefusedError` |
 | 8 | a change didn't show up when read back | `VerifyError` |
 
 ## Git

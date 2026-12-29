@@ -111,3 +111,17 @@ def test_item_delete_is_hard(fake_wekan: FakeWekan, http: httpx.Client) -> None:
     assert http.delete(path, headers=AUTH).status_code == 200
     assert fake_wekan.find("boardDemo00000001", "checklistItems", "itemTwoStep300001") is None
     assert http.delete(path, headers=AUTH).status_code == 404
+
+
+def test_item_sort_only_counts_on_a_post(fake_wekan: FakeWekan, http: httpx.Client) -> None:
+    items = f"{CARD_TWO}/checklists/clTwoSteps0000001/items"
+    item_id = http.post(items, json={"title": "Between", "sort": 0.5}, headers=AUTH).json()["_id"]
+    http.put(f"{items}/{item_id}", json={"title": "Between", "sort": 9}, headers=AUTH)
+    item = fake_wekan.find("boardDemo00000001", "checklistItems", item_id)
+    assert item is not None and item["sort"] == 0.5
+
+
+def test_new_list_has_no_sort(fake_wekan: FakeWekan, http: httpx.Client) -> None:
+    created = http.post("/api/boards/boardDemo00000001/lists", json={"title": "New", "sort": 3}, headers=AUTH)
+    new = fake_wekan.find("boardDemo00000001", "lists", created.json()["_id"])
+    assert new is not None and new["sort"] is None

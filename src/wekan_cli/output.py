@@ -69,6 +69,38 @@ def format_board(board: Board, include_archived: bool, ids: bool) -> str:
     return "\n".join(lines)
 
 
+def format_board_info(board: Board, include_archived: bool, ids: bool) -> str:
+    """A board's labels, members with their role, and swimlanes: what you need to know before setting it up."""
+    labels = [
+        f"{lb.name or '(no name)'} [{lb.color}]{_id(lb.id, ids)}" for lb in board.labels.values() if lb.name or lb.color
+    ]
+    members = [f"{board.username(m.user_id)} [{m.role}]{_id(m.user_id, ids)}" for m in board.members]
+    lanes = [
+        f"{s.title}{' (archived)' if s.archived else ''}{_id(s.id, ids)}"
+        for s in board.swimlanes
+        if include_archived or not s.archived
+    ]
+    rows = [("Labels", labels), ("Members", members), ("Swimlanes", lanes)]
+    return "\n".join(
+        [f"{board.title}{_id(board.id, ids)}", *(f"{name}: {', '.join(values) or 'none'}" for name, values in rows)]
+    )
+
+
+def board_info_json(board: Board, include_archived: bool) -> dict[str, Any]:
+    """A board's labels, members and swimlanes, for ``--json``."""
+    return {
+        "id": board.id,
+        "title": board.title,
+        "labels": [{"id": lb.id, "name": lb.name, "color": lb.color} for lb in board.labels.values()],
+        "members": [{"id": m.user_id, "username": board.username(m.user_id), "role": m.role} for m in board.members],
+        "swimlanes": [
+            {"id": s.id, "title": s.title, "archived": s.archived}
+            for s in board.swimlanes
+            if include_archived or not s.archived
+        ],
+    }
+
+
 def format_card(board: Board, card: Card, ids: bool) -> str:
     """A card with its list, labels, assignees, description and every checklist."""
     lst = board.list_by_id(card.list_id)
@@ -156,11 +188,12 @@ def format_change(change: Change) -> str:
 
     A no-op says so (``unchanged (done)``) instead of showing an arrow.
     """
+    subject = f"#{change.card} {change.subject}" if change.card else change.subject
     if not change.changed:
-        line = f"#{change.card} {change.subject}: unchanged ({change.after})"
+        line = f"{subject}: unchanged ({change.after})"
     else:
         before = change.before if change.before is not None else "new"
-        line = f"#{change.card} {change.subject}: {before} → {change.after}"
+        line = f"{subject}: {before} → {change.after}"
         line += " (verified)" if change.verified else " (NOT verified)"
     return "\n".join([line, *(f"  warning: {w}" for w in change.warnings)])
 

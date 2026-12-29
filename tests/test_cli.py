@@ -253,6 +253,9 @@ def test_command_credentials_beat_the_global_one(wired_cli: FakeWekan, credentia
         ["describe", "3", "--file", "-"],
         ["rename", "3", "x"],
         ["rename-item", "2", "2", "(2) x"],
+        ["add-item", "2", "x", "--after", "2"],
+        ["archive", "3"],
+        ["new-list", "Review"],
         ["new-card", "Backlog", "x"],
         ["label", "3", "Robot"],
         ["delete-item", "2", "3", "--yes"],
@@ -277,6 +280,37 @@ def test_rename_item_cli(wired_cli: FakeWekan) -> None:
     assert result.output.strip() == "#2 Steps: (2) Call the API → (2) Call it (verified)"
     result = runner.invoke(cli.app, ["rename-item", "2", "2", "(2) Call it", "--json"])
     assert json.loads(result.output)["changed"] is False
+
+
+def test_board_info_cli(wired_cli: FakeWekan) -> None:
+    write_dotwekan()
+    result = runner.invoke(cli.app, ["board", "--info"])
+    assert result.output.splitlines() == [
+        "Demo Board",
+        "Labels: Alice [blue], Robot [green], Decision [orange]",
+        "Members: robot [member], alice [admin]",
+        "Swimlanes: Default",
+    ]
+    data = json.loads(runner.invoke(cli.app, ["board", "--info", "--json"]).output)
+    assert data["members"][1] == {"id": "userAlice00000001", "username": "alice", "role": "admin"}
+
+
+def test_archive_cli(wired_cli: FakeWekan) -> None:
+    write_dotwekan()
+    result = runner.invoke(cli.app, ["archive", "3"])
+    assert result.output.strip() == "#3 card: Backlog → archived (verified)"
+    result = runner.invoke(cli.app, ["archive", "3"])
+    assert result.output.strip() == "#3 card: unchanged (archived)"
+    result = runner.invoke(cli.app, ["archive", "3", "--restore"])
+    assert result.output.strip() == "#3 card: archived → Backlog (verified)"
+
+
+def test_new_list_cli(wired_cli: FakeWekan) -> None:
+    write_dotwekan()
+    result = runner.invoke(cli.app, ["new-list", "Review", "Later"])
+    lines = result.output.splitlines()
+    assert lines[:2] == ["list Review: new → Default (verified)", "list Later: new → Default (verified)"]
+    assert "drag if needed" in lines[2]
 
 
 def test_new_card_cli(wired_cli: FakeWekan) -> None:

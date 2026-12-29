@@ -1,8 +1,8 @@
 """Live tests against a real Wekan. Opt-in: ``WEKAN_LIVE_BOARD=<board id> pytest -m live``.
 
 They run every write command once on a throwaway board and refuse any board whose title doesn't contain "test".
-One card is created per run; its checklist items are deleted afterwards, and the card is left for a person to archive
-(the API's card delete can't be undone). Labels are only tested when the board has some.
+One card is created per run; its checklist items are deleted afterwards and the card is archived. ``new-list`` isn't
+tested here: a deleted list stays hidden in Wekan's database. Labels are only tested when the board has some.
 
 The environment is read when this module is imported, before ``conftest.py`` points ``HOME`` at a temp folder for
 each test, so the real credentials file and token cache are used (one login per 90 days, not one per run).
@@ -63,6 +63,7 @@ def live_card(client: WekanClient) -> Iterator[int]:
     for checklist in board.checklists_of(card.id):
         for item in checklist.items:
             client.delete(f"/api/boards/{board.id}/cards/{card.id}/checklists/{checklist.id}/items/{item.id}")
+    assert actions.archive(client, read(client), card).verified
 
 
 def fresh(client: WekanClient, number: int) -> tuple[Board, Card]:
@@ -99,6 +100,29 @@ def test_rename_card_and_item(client: WekanClient, live_card: int) -> None:
     board, card = fresh(client, live_card)
     item = next(i for cl in board.checklists_of(card.id) for i in cl.items if i.title == "(9) New name")
     assert item.finished
+
+
+def test_add_item_after(client: WekanClient, live_card: int) -> None:
+    for title in ("(20) Before", "(22) After"):
+        actions.add_item(client, *fresh(client, live_card), title)
+    assert actions.add_item(client, *fresh(client, live_card), "(21) Between", after="20").verified
+    actions.add_item(client, *fresh(client, live_card), "(23) At the end")
+    board, card = fresh(client, live_card)
+    titles = [i.title for cl in board.checklists_of(card.id) for i in cl.items]
+    assert titles[-4:] == ["(20) Before", "(21) Between", "(22) After", "(23) At the end"]
+
+
+def test_archive_and_restore(client: WekanClient, live_card: int) -> None:
+    board, card = fresh(client, live_card)
+    assert actions.archive(client, board, card).after == "archived"
+    board = read(client)
+    archived = find_card(board, live_card, include_archived=True)
+    assert actions.archive(client, board, archived, restore=True, over_wip=True).verified
+
+
+def test_board_info(client: WekanClient) -> None:
+    board = read(client)
+    assert client.user_id in {m.user_id for m in board.members} and board.swimlanes
 
 
 def test_describe_and_clear(client: WekanClient, live_card: int) -> None:

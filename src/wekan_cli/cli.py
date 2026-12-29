@@ -23,10 +23,12 @@ from wekan_cli.config import (
 from wekan_cli.errors import INTERNAL_ERROR_EXIT_CODE, NotFoundError, WekanError
 from wekan_cli.models import Board
 from wekan_cli.output import (
+    board_info_json,
     board_json,
     card_json,
     change_json,
     format_board,
+    format_board_info,
     format_boards,
     format_card,
     format_change,
@@ -157,6 +159,9 @@ def boards(ctx: typer.Context, json: JsonOpt = False, ids: IdsOpt = False, crede
 def board(
     ctx: typer.Context,
     board: BoardOpt = None,
+    info: Annotated[
+        bool, typer.Option("--info", help="Show labels, members (with their role) and swimlanes instead.")
+    ] = False,
     archived: ArchivedOpt = False,
     json: JsonOpt = False,
     ids: IdsOpt = False,
@@ -168,6 +173,9 @@ def board(
     """
     with make_client(_load_credentials(ctx, credentials)) as client:
         data = _open_board(client, board)
+    if info:
+        typer.echo(to_json(board_info_json(data, archived)) if json else format_board_info(data, archived, ids))
+        return
     typer.echo(to_json(board_json(data, archived)) if json else format_board(data, archived, ids))
 
 
@@ -258,6 +266,10 @@ def add_item(
         typer.Option("--checklist", help="Checklist title. Default: the card's only one, or a new 'Steps'."),
     ] = None,
     numbered: Annotated[bool, typer.Option("--numbered", help="Put the next free (N) in front.")] = False,
+    after: Annotated[
+        str | None,
+        typer.Option("--after", metavar="MATCH", help="Put it right after this item (N or text). Default: at the end."),
+    ] = None,
     board: BoardOpt = None,
     json: JsonOpt = False,
     credentials: CredentialsOpt = None,
@@ -268,7 +280,7 @@ def add_item(
     """
     with make_client(_load_credentials(ctx, credentials)) as client:
         data = _open_board(client, board)
-        change = actions.add_item(client, data, find_card(data, number), text, done, checklist, numbered)
+        change = actions.add_item(client, data, find_card(data, number), text, done, checklist, numbered, after)
     _echo_changes([change], json, single=True)
 
 
@@ -411,6 +423,49 @@ def new_card(
     with make_client(_load_credentials(ctx, credentials)) as client:
         data = _open_board(client, board)
         change = actions.new_card(client, data, to_list, title, description, names, swimlane, force, over_wip)
+    _echo_changes([change], json, single=True)
+
+
+@app.command("new-list")
+def new_list(
+    ctx: typer.Context,
+    titles: Annotated[list[str], typer.Argument(metavar="TITLE...", help="The list titles, from left to right.")],
+    swimlane: Annotated[
+        str | None, typer.Option("--swimlane", help="Swimlane, when the board has more than one.")
+    ] = None,
+    board: BoardOpt = None,
+    json: JsonOpt = False,
+    credentials: CredentialsOpt = None,
+) -> None:
+    """Create one or more lists. If one of them exists already, it creates none (exit 7).
+
+    Example: wekan new-list Backlog "To Do" Doing Done
+    """
+    with make_client(_load_credentials(ctx, credentials)) as client:
+        changes = actions.new_lists(client, _open_board(client, board), titles, swimlane)
+    _echo_changes(changes, json, single=False)
+
+
+@app.command()
+def archive(
+    ctx: typer.Context,
+    number: NumberArg,
+    restore: Annotated[bool, typer.Option("--restore", help="Bring an archived card back to its list.")] = False,
+    over_wip: Annotated[
+        bool, typer.Option("--over-wip", help="Restore into a full hard-limited list anyway (an OK'd exception).")
+    ] = False,
+    board: BoardOpt = None,
+    json: JsonOpt = False,
+    credentials: CredentialsOpt = None,
+) -> None:
+    """Archive a card (or bring it back with --restore).
+
+    Example: wekan archive 14
+    """
+    with make_client(_load_credentials(ctx, credentials)) as client:
+        data = _open_board(client, board)
+        found = find_card(data, number, include_archived=True)
+        change = actions.archive(client, data, found, restore, over_wip)
     _echo_changes([change], json, single=True)
 
 
