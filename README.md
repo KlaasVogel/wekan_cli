@@ -20,6 +20,8 @@ wekan add-item 14 "Write the tests" --numbered   # adds "(4) Write the tests"
 wekan tick 14 2 3            # tick items (2) and (3); --undo to untick
 wekan move 14 Doing --from "To Do"               # refuses a full hard WIP limit (--over-wip to override)
 wekan describe 14 --file notes.md                # replace the description (- reads stdin)
+wekan rename 14 "Write the docs"                 # change a card's title
+wekan rename-item 14 2 "(2) Write the tests"     # an item's title; it keeps its place and its tick
 wekan new-card Backlog "Write the docs" --labels Docs   # prints the new card's number
 wekan label 14 PR            # --remove takes it off; other labels stay
 wekan delete-item 14 3 --yes # without --yes it only says what it would delete

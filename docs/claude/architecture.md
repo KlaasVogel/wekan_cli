@@ -11,8 +11,8 @@
 | `cache.py` | `~/.cache/wekan/`: the token (file 600, folder 700, atomic writes) | done (v0.1.0) |
 | `models.py` | dataclasses built from the export: Board, Swimlane, WList, Card, Checklist, Item, Label, User, WipLimit; drops soft-deleted objects, orders by `sort` | done (v0.1.0) |
 | `resolve.py` | name → object: board (alias, ID, title), card (`cardNumber`), list (title, swimlane), checklist, items (`(N)` or part of the title, across checklists) | done (v0.2.0) |
-| `actions.py` | the write commands: change, read back from a fresh export, return a `Change` (no typer, no printing) | done (v0.2.0): add-item, tick, move, describe, new-card, label, delete-item |
-| `output.py` | plain text and `--json` (boards, cards, changes); `--markdown` comes in v0.3.0 | done (v0.2.0) |
+| `actions.py` | the write commands: change, read back from a fresh export, return a `Change` (no typer, no printing) | done (v0.2.0): add-item, tick, move, describe, new-card, label, delete-item; v0.3.0: rename, rename-item |
+| `output.py` | plain text and `--json` (boards, cards, changes); `--markdown` comes in v0.4.0 | done (v0.2.0) |
 
 ## Data flow
 
@@ -47,5 +47,6 @@ read if big boards get slow.
 - A moved card goes to the top of its new list (`sort` = lowest − 1); a new card goes to the bottom (`sort` = number of
   cards already in the list). Lists can't be ordered through the API.
 - Lists made through the API or in the browser have `sort: None` until Wekan renumbers them (it did so on a board load,
-  2026-11-10). The browser shows them first; the tool does the same and marks them "no position yet".
+  2026-11-10). The browser shows them first; the tool does the same and marks them "no position yet". People may have
+  dragged such lists into order already without the API showing it, so the mark only says the order may differ.
 - Checklist titles are Markdown: "1. Step" renders as "1." for every item; use "(1) Step".

@@ -251,6 +251,8 @@ def test_command_credentials_beat_the_global_one(wired_cli: FakeWekan, credentia
         ["tick", "2", "2"],
         ["move", "3", "Doing"],
         ["describe", "3", "--file", "-"],
+        ["rename", "3", "x"],
+        ["rename-item", "2", "2", "(2) x"],
         ["new-card", "Backlog", "x"],
         ["label", "3", "Robot"],
         ["delete-item", "2", "3", "--yes"],
@@ -261,6 +263,20 @@ def test_write_commands_print_no_secrets(wired_cli: FakeWekan, args: list[str]) 
     result = runner.invoke(cli.app, args, input="text\n")
     assert result.exit_code == 0, result.output
     assert PASSWORD not in result.output and TOKEN not in result.output
+
+
+def test_rename_cli(wired_cli: FakeWekan) -> None:
+    write_dotwekan()
+    result = runner.invoke(cli.app, ["rename", "3", "Decision: plain text"])
+    assert result.output.strip() == "#3 title: Decision: output format → Decision: plain text (verified)"
+
+
+def test_rename_item_cli(wired_cli: FakeWekan) -> None:
+    write_dotwekan()
+    result = runner.invoke(cli.app, ["rename-item", "2", "2", "(2) Call it"])
+    assert result.output.strip() == "#2 Steps: (2) Call the API → (2) Call it (verified)"
+    result = runner.invoke(cli.app, ["rename-item", "2", "2", "(2) Call it", "--json"])
+    assert json.loads(result.output)["changed"] is False
 
 
 def test_new_card_cli(wired_cli: FakeWekan) -> None:

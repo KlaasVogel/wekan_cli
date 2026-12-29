@@ -1,6 +1,7 @@
 """Tests for the write actions against the fake Wekan: the change, the read-back check, and the refusals."""
 
 from collections.abc import Iterator
+from dataclasses import replace
 
 import pytest
 from fakewekan import USER_ID, FakeWekan
@@ -292,6 +293,78 @@ def test_label_already_there_sends_nothing(client: WekanClient, fake_wekan: Fake
 def test_label_by_colour_when_unnamed(client: WekanClient, fake_wekan: FakeWekan) -> None:
     fake_wekan.boards[BOARD_ID]["labels"].append({"_id": "lblRed", "name": "", "color": "red"})
     assert actions.label(client, *card(client, 3), "RED").subject == "label red"
+
+
+# --- rename, rename-item ------------------------------------------------------------------------------------------
+
+
+def test_rename_changes_only_the_title(client: WekanClient) -> None:
+    board, before = card(client, 2)
+    change = actions.rename(client, board, before, " Write two commands ")
+    assert (change.before, change.after, change.verified) == ("Write the first command", "Write two commands", True)
+    _, after = card(client, 2)
+    assert after == replace(before, title="Write two commands")
+
+
+def test_rename_to_the_same_title_sends_nothing(client: WekanClient, fake_wekan: FakeWekan) -> None:
+    change = actions.rename(client, *card(client, 2), "Write the first command")
+    assert not change.changed and change.verified
+    assert writes(fake_wekan) == 0
+
+
+def test_rename_verify_failure(client: WekanClient, fake_wekan: FakeWekan) -> None:
+    board, c = card(client, 2)
+    fake_wekan.drop_writes = True
+    with pytest.raises(VerifyError, match="#2 title"):
+        actions.rename(client, board, c, "Something else")
+
+
+def test_rename_item_keeps_place_and_state(client: WekanClient) -> None:
+    change = actions.rename_item(client, *card(client, 2), "parse", "(1) Parse the options")
+    assert (change.subject, change.before, change.after) == (
+        "Steps",
+        "(1) Parse the arguments",
+        "(1) Parse the options",
+    )
+    assert change.verified and not change.warnings
+    board = read(client)
+    item = board.checklists_of(find_card(board, 2).id)[0].items[0]
+    assert item.title == "(1) Parse the options" and item.finished
+
+
+def test_rename_item_to_the_same_title_sends_nothing(client: WekanClient, fake_wekan: FakeWekan) -> None:
+    change = actions.rename_item(client, *card(client, 2), "2", "(2) Call the API")
+    assert not change.changed and change.verified
+    assert writes(fake_wekan) == 0
+
+
+@pytest.mark.parametrize(
+    ("title", "warning"), [("Call it", "had (2)"), ("2. Call it", "numbered list")], ids=["lost number", "markdown"]
+)
+def test_rename_item_warns(client: WekanClient, title: str, warning: str) -> None:
+    change = actions.rename_item(client, *card(client, 2), "2", title)
+    assert change.verified and any(warning in w for w in change.warnings)
+
+
+def test_rename_item_ambiguous(client: WekanClient, fake_wekan: FakeWekan) -> None:
+    with pytest.raises(AmbiguousError):
+        actions.rename_item(client, *card(client, 2), "1", "(1) Which one?")
+    assert writes(fake_wekan) == 0
+
+
+def test_rename_item_verify_failure(client: WekanClient, fake_wekan: FakeWekan) -> None:
+    board, c = card(client, 2)
+    fake_wekan.drop_writes = True
+    with pytest.raises(VerifyError, match="#2 Steps"):
+        actions.rename_item(client, board, c, "2", "(2) Something else")
+
+
+def test_empty_titles_are_refused(client: WekanClient, fake_wekan: FakeWekan) -> None:
+    with pytest.raises(RefusedError, match="empty"):
+        actions.rename(client, *card(client, 2), "  ")
+    with pytest.raises(RefusedError, match="empty"):
+        actions.rename_item(client, *card(client, 2), "2", "")
+    assert writes(fake_wekan) == 0
 
 
 # --- delete-item --------------------------------------------------------------------------------------------------
