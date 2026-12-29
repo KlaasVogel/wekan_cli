@@ -4,8 +4,18 @@ A command-line tool for a self-hosted [Wekan](https://wekan.github.io/) board: r
 items, move cards, all addressed the way people do (card `#14`, list `Doing`, item `(2)`). Short plain-text output by
 default, `--json` for scripts, and distinct exit codes, so both people and coding agents can use it.
 
-**Status: early development.** v0.1.0 reads boards and cards; v0.2.0 changes cards; v0.3.0 adds renames,
-archiving and board setup. See `docs/changelog/`.
+This is an unofficial tool, not made by the Wekan project.
+
+## Install
+
+You need Python 3.13 or newer and an account on a Wekan server.
+
+```bash
+pipx install wekan-cli
+```
+
+Then make a credentials file (see Credentials below) and check it with `wekan whoami`. Update with
+`pipx upgrade wekan-cli`.
 
 ## Usage
 
@@ -55,18 +65,6 @@ alice = "<user id>"
 Exit codes: 0 ok, 1 bug, 2 usage, 3 not found, 4 ambiguous, 5 login/credentials, 6 network or server, 7 refused,
 8 a change didn't show up when read back.
 
-## Install (development)
-
-```bash
-git clone https://github.com/KlaasVogel/wekan_cli.git
-cd wekan_cli
-python3 -m venv .venv
-.venv/bin/pip install -e ".[dev]"
-.venv/bin/pytest
-```
-
-Or as a command on your PATH, following your checkout: `pipx install -e .`
-
 ## Credentials
 
 The tool reads a `KEY=VALUE` file (one per line, no quotes):
@@ -85,6 +83,26 @@ Where the tool looks, first match wins:
 
 Keep the folder at mode 700 and the file at 600. The tool never prints the password or the login token.
 
+## Development
+
+```bash
+git clone https://github.com/KlaasVogel/wekan_cli.git
+cd wekan_cli
+python3 -m venv .venv
+.venv/bin/pip install -e ".[dev]"
+.venv/bin/pytest
+```
+
+Or as a command on your PATH, following your checkout: `pipx install -e .`
+
+## Versions
+
+Since v1.0.0, scripts and agents can rely on the command names, their options, the exit codes and the `--json` fields: a
+change that breaks one of those gets a new major version (2.0.0). New commands, options and fields can come in any minor
+version. The plain-text output is for reading and may change at any time.
+
+What changed in each version: [changelog](https://github.com/KlaasVogel/wekan_cli/tree/main/docs/changelog).
+
 ## Licence
 
-MIT, see `LICENSE`.
+MIT, see [LICENSE](https://github.com/KlaasVogel/wekan_cli/blob/main/LICENSE).
