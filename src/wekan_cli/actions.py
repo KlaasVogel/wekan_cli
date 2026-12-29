@@ -140,8 +140,7 @@ def add_item(
     checklist, checklist_title = _pick_checklist(board, card, checklist_name)
     title = f"({next_number(checklist)}) {text}" if numbered else text
     change = Change(card.number, f"{checklist_title}: {title}", None, _item_state(done))
-    if _MARKDOWN_NUMBER.match(title):
-        change.warnings.append(f"{title!r} renders as a numbered list in Wekan (every item shows as 1.); use '(1) …'")
+    change.warnings.extend(_markdown_warnings(title))
     if checklist is None:
         created = client.post(f"{_card_path(board, card)}/checklists", {"title": checklist_title})
         checklist_id = _new_id(created)
@@ -326,6 +325,94 @@ def describe(client: WekanClient, board: Board, card: Card, text: str) -> Change
     def check(fresh: Board) -> bool:
         updated = next((c for c in fresh.cards if c.id == card.id), None)
         return updated is not None and updated.description.rstrip() == new.rstrip()
+
+    _verify([change], [check], _reread(client, board))
+    return change
+
+
+# --- rename, rename-item ------------------------------------------------------------------------------------------
+
+
+def _new_title(title: str) -> str:
+    """The title without surrounding spaces; an empty one is refused."""
+    if not title.strip():
+        raise RefusedError("the new title is empty; nothing renamed")
+    return title.strip()
+
+
+def _markdown_warnings(title: str) -> list[str]:
+    """A warning when an item title would render as a numbered list."""
+    if _MARKDOWN_NUMBER.match(title):
+        return [f"{title!r} renders as a numbered list in Wekan (every item shows as 1.); use '(1) …'"]
+    return []
+
+
+def rename(client: WekanClient, board: Board, card: Card, title: str) -> Change:
+    """Change a card's title.
+
+    Args:
+        client: The API client.
+        board: The board as just read.
+        card: The card.
+        title: The new title.
+
+    Returns:
+        The change (``changed`` False when the card already has this title).
+
+    Raises:
+        RefusedError: The new title is empty.
+        VerifyError: A fresh export shows a different title.
+    """
+    new = _new_title(title)
+    change = Change(card.number, "title", card.title, new, changed=card.title != new)
+    if not change.changed:
+        change.verified = True
+        return change
+    client.put(f"/api/boards/{board.id}/lists/{card.list_id}/cards/{card.id}", {"title": new})
+
+    def check(fresh: Board) -> bool:
+        updated = next((c for c in fresh.cards if c.id == card.id), None)
+        return updated is not None and updated.title == new
+
+    _verify([change], [check], _reread(client, board))
+    return change
+
+
+def rename_item(client: WekanClient, board: Board, card: Card, pattern: str, title: str) -> Change:
+    """Change a checklist item's title. It keeps its place and its state.
+
+    Args:
+        client: The API client.
+        board: The board as just read.
+        card: The card.
+        pattern: Which item (see ``resolve.find_items``); it must match exactly one.
+        title: The whole new title, including any ``(N)`` in front.
+
+    Returns:
+        The change (``changed`` False when the item already has this title), with a warning when the old title had
+        an ``(N)`` and the new one doesn't.
+
+    Raises:
+        NotFoundError: No item matches.
+        AmbiguousError: Several items match.
+        RefusedError: The new title is empty.
+        VerifyError: A fresh export shows a different title.
+    """
+    new = _new_title(title)
+    (match,) = find_items(board, card, [pattern])
+    old = match.item.title
+    change = Change(card.number, match.checklist.title, old, new, changed=old != new)
+    if not change.changed:
+        change.verified = True
+        return change
+    change.warnings.extend(_markdown_warnings(new))
+    if (number := _ITEM_NUMBER.match(old)) and not _ITEM_NUMBER.match(new):
+        change.warnings.append(f"the new title has no number (the old one had ({number.group(1)}))")
+    client.put(f"{_card_path(board, card)}/checklists/{match.checklist.id}/items/{match.item.id}", {"title": new})
+
+    def check(fresh: Board) -> bool:
+        item = _find_item(fresh, match.item.id)
+        return item is not None and item.title == new
 
     _verify([change], [check], _reread(client, board))
     return change

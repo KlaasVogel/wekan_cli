@@ -13,7 +13,7 @@ def to_json(data: Any) -> str:
     return json.dumps(data, indent=2, ensure_ascii=False, sort_keys=False)
 
 
-UNPLACED_NOTE = "(no position yet: drag it into place in the browser)"
+UNPLACED_NOTE = "(no position yet: order may differ from the browser)"
 
 
 def _id(value: str, ids: bool) -> str:

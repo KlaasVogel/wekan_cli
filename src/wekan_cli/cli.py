@@ -343,6 +343,45 @@ def describe(
     _echo_changes([change], json, single=True)
 
 
+@app.command()
+def rename(
+    ctx: typer.Context,
+    number: NumberArg,
+    title: Annotated[str, typer.Argument(help="The card's new title.")],
+    board: BoardOpt = None,
+    json: JsonOpt = False,
+    credentials: CredentialsOpt = None,
+) -> None:
+    """Change a card's title.
+
+    Example: wekan rename 14 "Write the docs"
+    """
+    with make_client(_load_credentials(ctx, credentials)) as client:
+        data = _open_board(client, board)
+        change = actions.rename(client, data, find_card(data, number), title)
+    _echo_changes([change], json, single=True)
+
+
+@app.command("rename-item")
+def rename_item(
+    ctx: typer.Context,
+    number: NumberArg,
+    match: Annotated[str, typer.Argument(help="The item: a number N matches '(N) …', other text part of the title.")],
+    title: Annotated[str, typer.Argument(help="The whole new title, including any (N) in front.")],
+    board: BoardOpt = None,
+    json: JsonOpt = False,
+    credentials: CredentialsOpt = None,
+) -> None:
+    """Change a checklist item's title. It keeps its place and its tick.
+
+    Example: wekan rename-item 14 2 "(2) Write the tests"
+    """
+    with make_client(_load_credentials(ctx, credentials)) as client:
+        data = _open_board(client, board)
+        change = actions.rename_item(client, data, find_card(data, number), match, title)
+    _echo_changes([change], json, single=True)
+
+
 @app.command("new-card")
 def new_card(
     ctx: typer.Context,

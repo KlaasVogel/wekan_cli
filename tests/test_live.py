@@ -90,6 +90,17 @@ def test_items(client: WekanClient, live_card: int) -> None:
     assert actions.delete_item(client, *fresh(client, live_card), "2", yes=True).verified
 
 
+def test_rename_card_and_item(client: WekanClient, live_card: int) -> None:
+    board, card = fresh(client, live_card)
+    assert actions.rename(client, board, card, f"{card.title} (renamed)").verified
+    assert actions.rename(client, *fresh(client, live_card), card.title).after == card.title
+    actions.add_item(client, *fresh(client, live_card), "(9) Old name", done=True)
+    assert actions.rename_item(client, *fresh(client, live_card), "9", "(9) New name").verified
+    board, card = fresh(client, live_card)
+    item = next(i for cl in board.checklists_of(card.id) for i in cl.items if i.title == "(9) New name")
+    assert item.finished
+
+
 def test_describe_and_clear(client: WekanClient, live_card: int) -> None:
     assert actions.describe(client, *fresh(client, live_card), "Line one\nLine two").after == "2 lines"
     assert actions.describe(client, *fresh(client, live_card), "").after == "empty"
