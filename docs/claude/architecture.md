@@ -9,9 +9,9 @@
 | `config.py` | credentials parser, `~/.config/wekan/config.toml` (board/user aliases), `.wekan` lookup (current folder and up), board resolution with its source | done (v0.1.0) |
 | `client.py` | `WekanClient` around `httpx.Client`: form-encoded login, Bearer token, token cache, one re-login on an auth failure, error mapping; `get`/`post`/`put`/`delete` | done (v0.2.0 writes) |
 | `cache.py` | `~/.cache/wekan/`: the token (file 600, folder 700, atomic writes) | done (v0.1.0) |
-| `models.py` | dataclasses built from the export: Board, Swimlane, WList, Card, Checklist, Item, Label, User, WipLimit; drops soft-deleted objects, orders by `sort` | done (v0.1.0) |
-| `resolve.py` | name → object: board (alias, ID, title), card (`cardNumber`), list (title, swimlane), checklist, items (`(N)` or part of the title, across checklists) | done (v0.2.0) |
-| `actions.py` | the write commands: change, read back from a fresh export, return a `Change` (no typer, no printing) | done (v0.2.0): add-item, tick, move, describe, new-card, label, delete-item; v0.3.0: rename, rename-item |
+| `models.py` | dataclasses built from the export: Board, Swimlane, WList, Card, Checklist, Item, Label, User, Member, WipLimit; drops soft-deleted objects, orders by `sort` | done (v0.1.0) |
+| `resolve.py` | name → object: board (alias, ID, title), card (`cardNumber`), list (title, swimlane), swimlane, checklist, items (`(N)` or part of the title, across checklists) | done (v0.2.0) |
+| `actions.py` | the write commands: change, read back from a fresh export, return a `Change` (no typer, no printing) | done (v0.2.0): add-item, tick, move, describe, new-card, label, delete-item; v0.3.0: rename, rename-item, archive, new-list, `add-item --after` |
 | `output.py` | plain text and `--json` (boards, cards, changes); `--markdown` comes in v0.4.0 | done (v0.2.0) |
 
 ## Data flow
@@ -49,4 +49,9 @@ read if big boards get slow.
 - Lists made through the API or in the browser have `sort: None` until Wekan renumbers them (it did so on a board load,
   2026-11-10). The browser shows them first; the tool does the same and marks them "no position yet". People may have
   dragged such lists into order already without the API showing it, so the mark only says the order may differ.
+- A checklist item's `sort` counts only when it's created (`POST`, fractions work); a `PUT` answers 200 and ignores it.
+  So `add-item --after` can insert an item, but existing items can't be moved.
+- `POST /lists/:l/cards/:c/archive` and `.../unarchive` (body `{}`) archive and restore a card. `archived` in a card `PUT`
+  doesn't work.
+- `DELETE` on a list is a soft delete: it stays in the export with `deletedAt`.
 - Checklist titles are Markdown: "1. Step" renders as "1." for every item; use "(1) Step".

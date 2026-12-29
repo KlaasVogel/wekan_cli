@@ -80,6 +80,27 @@ class User:
 
 
 @dataclass(frozen=True)
+class Member:
+    """An active board member and what they may do on this board."""
+
+    user_id: str
+    role: str
+    """``admin``, ``member``, or a restricted role (``comment only``, ``no comments``, ``worker``)."""
+
+    @classmethod
+    def from_json(cls, data: Json) -> "Member":
+        """Build from an entry of the export's ``members``."""
+        flags = {
+            "isAdmin": "admin",
+            "isWorker": "worker",
+            "isCommentOnly": "comment only",
+            "isNoComments": "no comments",
+        }
+        role = next((name for flag, name in flags.items() if data.get(flag)), "member")
+        return cls(user_id=data.get("userId", ""), role=role)
+
+
+@dataclass(frozen=True)
 class Swimlane:
     id: str
     title: str
@@ -105,6 +126,8 @@ class Item:
     checklist_id: str
     title: str
     finished: bool
+    sort: float | None = None
+    """Its place on the checklist; None when Wekan has no value for it."""
 
 
 @dataclass(frozen=True)
@@ -145,6 +168,7 @@ class Board:
     checklists: tuple[Checklist, ...]
     labels: dict[str, Label] = field(default_factory=dict[str, Label])
     users: dict[str, User] = field(default_factory=dict[str, User])
+    members: tuple[Member, ...] = ()
 
     @classmethod
     def from_export(cls, data: Json) -> "Board":
@@ -163,6 +187,7 @@ class Board:
                 checklist_id=raw.get("checklistId", ""),
                 title=raw.get("title", ""),
                 finished=bool(raw.get("isFinished")),
+                sort=float(raw["sort"]) if _has_sort(raw) else None,
             )
             items_by_checklist.setdefault(item.checklist_id, []).append(item)
         return cls(
@@ -218,6 +243,7 @@ class Board:
                 )
                 for raw in data.get("users", [])
             },
+            members=tuple(Member.from_json(m) for m in data.get("members", []) if m.get("isActive", True)),
         )
 
     def list_by_id(self, list_id: str) -> WList | None:

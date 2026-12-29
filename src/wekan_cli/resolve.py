@@ -7,7 +7,7 @@ from typing import Any
 
 from wekan_cli.config import Aliases
 from wekan_cli.errors import AmbiguousError, NotFoundError
-from wekan_cli.models import Board, Card, Checklist, Item, Label, WList
+from wekan_cli.models import Board, Card, Checklist, Item, Label, Swimlane, WList
 
 
 def resolve_board(ref: str, boards: list[dict[str, Any]], aliases: Aliases) -> tuple[str, str]:
@@ -99,6 +99,30 @@ def find_list(board: Board, title: str, swimlane: str | None = None) -> WList:
     return matches[0]
 
 
+def find_swimlane(board: Board, title: str | None) -> Swimlane | None:
+    """Find a swimlane by title (case-insensitive), or the board's only one when no title is given.
+
+    Args:
+        board: The board.
+        title: The swimlane title, or None.
+
+    Returns:
+        The swimlane, or None when the board has none (and no title was given).
+
+    Raises:
+        NotFoundError: No such swimlane.
+        AmbiguousError: Several fit, or the board has several and no title was given.
+    """
+    live = [s for s in board.swimlanes if not s.archived]
+    matches = live if title is None else [s for s in live if s.title.casefold() == title.casefold()]
+    if len(matches) > 1:
+        names = ", ".join(s.title for s in matches)
+        raise AmbiguousError(f"{len(matches)} swimlanes on board {board.title} fit ({names}); use --swimlane")
+    if not matches and title is not None:
+        raise NotFoundError(f"no swimlane {title!r} on board {board.title}")
+    return matches[0] if matches else None
+
+
 def find_checklist(board: Board, card: Card, name: str) -> Checklist | None:
     """Find a card's checklist by title (case-insensitive).
 
@@ -128,7 +152,9 @@ def _matches(title: str, pattern: str) -> bool:
     return pattern.casefold() in title.casefold()
 
 
-def find_items(board: Board, card: Card, patterns: list[str], all_matches: bool = False) -> list[ItemMatch]:
+def find_items(
+    board: Board, card: Card, patterns: list[str], all_matches: bool = False, only: Checklist | None = None
+) -> list[ItemMatch]:
     """Find checklist items on a card, across all its checklists.
 
     A bare number ``2`` matches an item that starts with ``(2)``. Anything else matches part of the title,
@@ -139,6 +165,7 @@ def find_items(board: Board, card: Card, patterns: list[str], all_matches: bool 
         card: The card.
         patterns: One or more match strings.
         all_matches: Accept a pattern that fits several items (all of them are returned).
+        only: Look on this checklist only.
 
     Returns:
         The matching items, in checklist order, each once.
@@ -147,7 +174,8 @@ def find_items(board: Board, card: Card, patterns: list[str], all_matches: bool 
         NotFoundError: A pattern matches nothing.
         AmbiguousError: A pattern matches several items and ``all_matches`` is off; the message lists them.
     """
-    everything = [ItemMatch(cl, item) for cl in board.checklists_of(card.id) for item in cl.items]
+    checklists = [only] if only is not None else board.checklists_of(card.id)
+    everything = [ItemMatch(cl, item) for cl in checklists for item in cl.items]
     found: list[ItemMatch] = []
     for pattern in patterns:
         hits = [m for m in everything if _matches(m.item.title, pattern)]

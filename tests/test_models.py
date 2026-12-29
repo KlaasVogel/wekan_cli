@@ -38,6 +38,14 @@ def test_soft_deleted_objects_are_dropped() -> None:
     assert 1 not in [c.number for c in Board.from_export(data).cards]
 
 
+def test_member_roles_and_inactive_members() -> None:
+    data = load_fixture("board_export.json")
+    data["members"][0]["isCommentOnly"] = True
+    data["members"].append({"userId": "userGone000000001", "isAdmin": True, "isActive": False})
+    board = Board.from_export(data)
+    assert [m.role for m in board.members] == ["comment only", "admin"]
+
+
 def test_sort_field_orders_lists() -> None:
     data = copy.deepcopy(load_fixture("board_export.json"))
     data["lists"][4]["sort"] = -1  # "Done" moves to the front

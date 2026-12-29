@@ -25,12 +25,12 @@
 WEKAN_LIVE_BOARD=<board id> .venv/bin/pytest -m live
 ```
 
-`tests/test_live.py` runs every write command once:
+`tests/test_live.py` runs every write command once, except `new-list` (a deleted list stays in Wekan's database):
 
 - Only against a throwaway board, never a board in use. The suite refuses to run unless the board's title contains
   "test" (any case).
-- One card per run (`wekan-cli live test <date time>`); its checklist items are deleted afterwards. The card stays:
-  the API's card delete can't be undone, so archive it by hand.
+- One card per run (`wekan-cli live test <date time>`); its checklist items are deleted afterwards and the
+  card is archived.
 - The label test is skipped on a board without labels.
 - The module reads `WEKAN_CREDENTIALS` and the cache folder when it's imported, before `conftest.py` isolates `HOME`,
   so it uses the real credentials and token cache (no new login per run).

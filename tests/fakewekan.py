@@ -9,6 +9,8 @@ It answers like the real Wekan REST API does, including its quirks:
 - a card ``PUT`` through a list the card isn't in answers ``200`` with an empty body and changes nothing;
 - a card ``PUT`` with an empty ``description`` answers ``404 {"message": "Error"}`` (a single space works);
 - a card ``POST`` ignores ``labelIds`` (set them with a ``PUT``); ``labelIds`` on a ``PUT`` replaces the whole set;
+- an item ``POST`` takes a ``sort``; an item ``PUT`` ignores it;
+- a list ``POST`` ignores ``sort`` (a new list has none);
 - an item ``DELETE`` is a hard delete;
 - writes ignore WIP limits (the tool has to enforce them).
 
@@ -95,6 +97,13 @@ class FakeWekan:
             ("PUT", re.compile(card + r"/checklists/(?P<cl>[^/]+)/items/(?P<item>[^/]+)"), self._put_item, True),
             ("PUT", re.compile(board + r"/lists/(?P<list>[^/]+)/cards/(?P<card>[^/]+)"), self._put_card, True),
             ("POST", re.compile(board + r"/lists/(?P<list>[^/]+)/cards"), self._add_card, True),
+            ("POST", re.compile(board + r"/lists"), self._add_list, True),
+            (
+                "POST",
+                re.compile(board + r"/lists/(?P<list>[^/]+)/cards/(?P<card>[^/]+)/(?P<action>archive|unarchive)"),
+                self._archive_card,
+                True,
+            ),
             ("DELETE", re.compile(card + r"/checklists/(?P<cl>[^/]+)/items/(?P<item>[^/]+)"), self._delete_item, True),
         ]
 
@@ -198,14 +207,15 @@ class FakeWekan:
 
     def _add_item(self, request: httpx.Request, match: re.Match[str]) -> httpx.Response:
         board = self.boards[match["board"]]
+        body = self._body(request)
         siblings = [i for i in board["checklistItems"] if i["checklistId"] == match["cl"]]
         new = {
             "_id": self._new_id("item"),
             "checklistId": match["cl"],
             "cardId": match["card"],
-            "title": self._body(request)["title"],
+            "title": body["title"],
             "isFinished": False,
-            "sort": max((i["sort"] for i in siblings), default=-1) + 1,
+            "sort": body.get("sort", max((i["sort"] for i in siblings), default=-1) + 1),
         }
         if not self.drop_writes:
             board["checklistItems"].append(new)
@@ -260,6 +270,28 @@ class FakeWekan:
         if not self.drop_writes:
             board["cards"].append(new)
         return httpx.Response(200, json={"_id": new["_id"]})
+
+    def _add_list(self, request: httpx.Request, match: re.Match[str]) -> httpx.Response:
+        body = self._body(request)
+        new = {
+            "_id": self._new_id("list"),
+            "title": body["title"],
+            "swimlaneId": body.get("swimlaneId", ""),
+            "archived": False,
+            "sort": None,  # Wekan ignores sort on a POST
+        }
+        if not self.drop_writes:
+            self.boards[match["board"]]["lists"].append(new)
+        return httpx.Response(200, json={"_id": new["_id"]})
+
+    def _archive_card(self, _request: httpx.Request, match: re.Match[str]) -> httpx.Response:
+        card = self.find(match["board"], "cards", match["card"])
+        if card is None or card["listId"] != match["list"]:
+            return httpx.Response(404, json={"error": "Card not found"})
+        archived = match["action"] == "archive"
+        if not self.drop_writes:
+            card["archived"] = archived
+        return httpx.Response(200, json={"_id": card["_id"], "archived": archived})
 
     def _delete_item(self, _request: httpx.Request, match: re.Match[str]) -> httpx.Response:
         board = self.boards[match["board"]]
